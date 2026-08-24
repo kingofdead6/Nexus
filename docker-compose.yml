@@ -1,0 +1,32 @@
+# Local PostgreSQL with pgvector for Nexus development.
+#
+#   docker compose up -d
+#   DATABASE_URL=postgresql://nexus:nexus@localhost:5432/nexus
+#
+# The pgvector image is Postgres with the extension already built, so no
+# compilation step is needed. Nexus enables the extension in its first
+# migration.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: nexus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: nexus
+      POSTGRES_DB: nexus
+    ports:
+      - "5432:5432"
+    volumes:
+      - nexus-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Migrations run immediately after startup, so waiting for a real
+      # readiness signal avoids a confusing connection error on first run.
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  nexus-postgres-data:

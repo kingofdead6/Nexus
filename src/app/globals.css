@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+/*
+ * Nexus design tokens (spec §27).
+ *
+ * Restrained on purpose: near-neutral greys, one accent, hairline borders, and
+ * type that carries the hierarchy. The references are Linear and Raycast — no
+ * gradients, no heavy shadows, no oversized radii.
+ */
+
+:root {
+  --bg: oklch(99% 0 0);
+  --bg-subtle: oklch(97.2% 0.002 265);
+  --bg-elevated: oklch(100% 0 0);
+  --bg-inset: oklch(95.5% 0.003 265);
+
+  --fg: oklch(21% 0.01 265);
+  --fg-muted: oklch(50% 0.012 265);
+  --fg-subtle: oklch(63% 0.012 265);
+
+  --border: oklch(91% 0.004 265);
+  --border-strong: oklch(85% 0.006 265);
+
+  --accent: oklch(55% 0.19 264);
+  --accent-fg: oklch(99% 0 0);
+  --accent-subtle: oklch(95% 0.03 264);
+
+  --success: oklch(58% 0.14 155);
+  --warning: oklch(70% 0.15 75);
+  --danger: oklch(56% 0.2 25);
+  --danger-subtle: oklch(96% 0.02 25);
+
+  --radius: 0.5rem;
+}
+
+.dark {
+  --bg: oklch(17.5% 0.006 265);
+  --bg-subtle: oklch(20.5% 0.007 265);
+  --bg-elevated: oklch(22.5% 0.008 265);
+  --bg-inset: oklch(15% 0.006 265);
+
+  --fg: oklch(96% 0.003 265);
+  --fg-muted: oklch(70% 0.012 265);
+  --fg-subtle: oklch(56% 0.012 265);
+
+  --border: oklch(27.5% 0.009 265);
+  --border-strong: oklch(34% 0.011 265);
+
+  --accent: oklch(66% 0.17 264);
+  --accent-fg: oklch(17% 0.006 265);
+  --accent-subtle: oklch(28% 0.06 264);
+
+  --success: oklch(70% 0.15 155);
+  --warning: oklch(78% 0.15 75);
+  --danger: oklch(66% 0.19 25);
+  --danger-subtle: oklch(27% 0.06 25);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-bg-elevated: var(--bg-elevated);
+  --color-bg-inset: var(--bg-inset);
+
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+
+  --color-border-default: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-subtle: var(--accent-subtle);
+
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-danger-subtle: var(--danger-subtle);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --radius-DEFAULT: var(--radius);
+}
+
+* {
+  border-color: var(--border);
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Focus ring: visible for keyboard users, invisible for mouse users. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* Scrollbars sized down to match the restrained visual language. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid var(--bg);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--fg-subtle); }
+
+@keyframes nexus-fade-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-fade-in { animation: nexus-fade-in 0.18s ease-out; }
+
+@keyframes nexus-pulse-subtle {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.55; }
+}
+.animate-pulse-subtle { animation: nexus-pulse-subtle 1.6s ease-in-out infinite; }
+
+/* The caret that trails a streaming answer. */
+@keyframes nexus-caret {
+  0%, 45%   { opacity: 1; }
+  55%, 100% { opacity: 0; }
+}
+.streaming-caret::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 0.12em;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: nexus-caret 1s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,603 @@
+// Nexus — AI Knowledge OS
+// Design principle (spec §3): source metadata is kept SEPARATE from the
+// normalized, searchable knowledge layer. Connector-specific detail hangs off
+// DataSourceItem; everything downstream of Document is source-agnostic so the
+// RAG pipeline never needs to know where content came from.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector]
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  passwordHash  String?
+  emailVerified DateTime?
+
+  // Per-user AI provider credentials (spec §2, §23). Encrypted at rest with
+  // the same AES-256-GCM used for OAuth tokens, and never returned to the
+  // client — settings shows a masked preview only.
+  //
+  // When unset, the server-wide HF_TOKEN is used, so an existing deployment
+  // keeps working and a user need not supply their own.
+  //
+  // The embedding model is deliberately NOT per-user: the pgvector column has
+  // a fixed dimension, so a user picking a model of another width would
+  // produce vectors that cannot be stored. That stays a server setting.
+  aiTokenEncrypted String?
+  aiTokenHint      String?
+  aiChatModel      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts          Account[]
+  sessions          Session[]
+  memberships       WorkspaceMember[]
+  connectedAccounts ConnectedAccount[]
+  conversations     Conversation[]
+
+  @@map("users")
+}
+
+// NextAuth sign-in identities. Data-source credentials live in
+// ConnectedAccount, deliberately kept apart: signing in with GitHub must not
+// implicitly grant Nexus the right to index your repositories.
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Workspaces — the isolation boundary for all knowledge (spec §21, §23)
+// ---------------------------------------------------------------------------
+
+model Workspace {
+  id          String  @id @default(cuid())
+  name        String
+  slug        String  @unique
+  description String?
+  icon        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members       WorkspaceMember[]
+  dataSources   DataSource[]
+  documents     Document[]
+  conversations Conversation[]
+  tags          Tag[]
+  entities      KnowledgeEntity[]
+  jobs          Job[]
+
+  @@map("workspaces")
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(MEMBER)
+
+  createdAt DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+// ---------------------------------------------------------------------------
+// OAuth credentials for data sources (spec §24)
+// Tokens are stored encrypted at rest and never leave the server.
+// ---------------------------------------------------------------------------
+
+enum IntegrationProvider {
+  GITHUB
+  GOOGLE_DRIVE
+}
+
+model ConnectedAccount {
+  id                    String              @id @default(cuid())
+  userId                String
+  provider              IntegrationProvider
+  providerAccountId     String
+  accessTokenEncrypted  String?             @db.Text
+  refreshTokenEncrypted String?             @db.Text
+  expiresAt             DateTime?
+  scope                 String?
+  metadata              Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dataSources DataSource[]
+
+  @@unique([userId, provider, providerAccountId])
+  @@index([userId])
+  @@map("connected_accounts")
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+
+enum SourceType {
+  UPLOAD
+  GITHUB
+  GOOGLE_DRIVE
+  URL
+}
+
+enum SourceStatus {
+  PENDING
+  SYNCING
+  HEALTHY
+  ERROR
+  DISCONNECTED
+}
+
+model DataSource {
+  id                 String       @id @default(cuid())
+  workspaceId        String
+  connectedAccountId String?
+  type               SourceType
+  name               String
+  status             SourceStatus @default(PENDING)
+  statusMessage      String?
+
+  // Connector-specific configuration: selected repos, folder ids, ignore
+  // patterns. Deliberately opaque JSON so adding a connector needs no migration.
+  config Json?
+
+  lastSyncedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connectedAccount ConnectedAccount? @relation(fields: [connectedAccountId], references: [id], onDelete: SetNull)
+  items            DataSourceItem[]
+  jobs             Job[]
+
+  @@index([workspaceId, type])
+  @@map("data_sources")
+}
+
+// One addressable thing inside a source: an uploaded file, a repo file blob,
+// a Drive file, a fetched URL. Holds the sync bookkeeping from spec §10.
+model DataSourceItem {
+  id           String @id @default(cuid())
+  dataSourceId String
+
+  // Stable id within the source: a Drive file id, "owner/repo@branch:path", etc.
+  externalId String
+  path       String?
+  title      String
+  mimeType   String?
+  sizeBytes  Int?
+  webUrl     String?
+
+  sourceModifiedAt DateTime?
+  lastSyncedAt     DateTime?
+  contentHash      String?
+
+  // Set when secret detection rejects the file (spec §7). Content is never
+  // stored, never embedded, never sent to the AI provider.
+  skippedReason String?
+
+  metadata Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  dataSource DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  document   Document?
+
+  @@unique([dataSourceId, externalId])
+  @@index([dataSourceId])
+  @@map("data_source_items")
+}
+
+// ---------------------------------------------------------------------------
+// Normalized knowledge — everything below here is source-agnostic
+// ---------------------------------------------------------------------------
+
+enum DocumentStatus {
+  PENDING
+  EXTRACTING
+  CHUNKING
+  EMBEDDING
+  INDEXED
+  FAILED
+  SKIPPED
+}
+
+model Document {
+  id               String  @id @default(cuid())
+  workspaceId      String
+  dataSourceItemId String? @unique
+
+  title    String
+  status   DocumentStatus @default(PENDING)
+  error    String?
+  language String?
+
+  // Denormalized from the source for scope filtering without a join (spec §16).
+  sourceType SourceType
+
+  currentVersionId String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  dataSourceItem DataSourceItem?   @relation(fields: [dataSourceItemId], references: [id], onDelete: Cascade)
+  versions       DocumentVersion[] @relation("DocumentVersions")
+  currentVersion DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  chunks         DocumentChunk[]
+  tags           DocumentTag[]
+  citations      Citation[]
+  mentions       EntityMention[]
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, sourceType])
+  @@map("documents")
+}
+
+// A point-in-time snapshot. Re-syncing unchanged content must NOT create a new
+// version — the contentHash guard in the sync service enforces that (spec §10).
+model DocumentVersion {
+  id         String @id @default(cuid())
+  documentId String
+  version    Int
+
+  content     String @db.Text
+  contentHash String
+  charCount   Int
+
+  metadata Json?
+
+  createdAt DateTime @default(now())
+
+  document Document        @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  current  Document?       @relation("CurrentVersion")
+  chunks   DocumentChunk[]
+
+  @@unique([documentId, version])
+  @@map("document_versions")
+}
+
+model DocumentChunk {
+  id         String @id @default(cuid())
+  documentId String
+  versionId  String
+
+  content String @db.Text
+  index   Int
+
+  // Citation anchors (spec §8, §15). Populated per source type: line ranges for
+  // code, page numbers for PDFs, heading paths for markdown.
+  startLine  Int?
+  endLine    Int?
+  pageNumber Int?
+  section    String?
+  symbol     String?
+
+  tokenCount  Int?
+  contentHash String
+
+  metadata Json?
+
+  createdAt DateTime @default(now())
+
+  document  Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version   DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  embedding ChunkEmbedding?
+  citations Citation[]
+
+  @@unique([versionId, index])
+  @@index([documentId])
+  @@map("document_chunks")
+}
+
+// Separated from DocumentChunk so an embedding-model change can be re-run
+// without rewriting chunk rows, and so a chunk can exist pre-embedding.
+// The `vector` column is added by migration — Prisma has no native vector type.
+model ChunkEmbedding {
+  id      String @id @default(cuid())
+  chunkId String @unique
+
+  model      String
+  dimensions Int
+
+  createdAt DateTime @default(now())
+
+  chunk DocumentChunk @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  @@map("chunk_embeddings")
+}
+
+// ---------------------------------------------------------------------------
+// Conversations
+// ---------------------------------------------------------------------------
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum ChatMode {
+  ASK
+  RESEARCH
+  CODE
+  STUDY
+}
+
+model Conversation {
+  id          String @id @default(cuid())
+  workspaceId String
+  userId      String
+
+  title String
+  mode  ChatMode @default(ASK)
+
+  // Retrieval scope for this conversation (spec §16).
+  scope Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([workspaceId, userId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String @id @default(cuid())
+  conversationId String
+
+  role    MessageRole
+  content String      @db.Text
+
+  // Observability (spec §38). No token/latency figure is ever invented — these
+  // stay null when the provider does not report them.
+  promptTokens     Int?
+  completionTokens Int?
+  latencyMs        Int?
+  model            String?
+  error            String?
+
+  createdAt DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  citations    Citation[]
+
+  @@index([conversationId])
+  @@map("messages")
+}
+
+// Resolved at retrieval time and persisted, so a citation still renders
+// correctly after the underlying document is re-synced or deleted.
+model Citation {
+  id        String @id @default(cuid())
+  messageId String
+
+  chunkId    String?
+  documentId String?
+
+  index Int
+  label String
+
+  // Snapshot of the cited excerpt and its location, so history survives re-sync.
+  snapshot Json
+
+  createdAt DateTime @default(now())
+
+  message  Message        @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  chunk    DocumentChunk? @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+  document Document?      @relation(fields: [documentId], references: [id], onDelete: SetNull)
+
+  @@index([messageId])
+  @@map("citations")
+}
+
+// ---------------------------------------------------------------------------
+// Tags
+// ---------------------------------------------------------------------------
+
+model Tag {
+  id          String  @id @default(cuid())
+  workspaceId String
+  name        String
+  color       String?
+
+  createdAt DateTime @default(now())
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  documents DocumentTag[]
+
+  @@unique([workspaceId, name])
+  @@map("tags")
+}
+
+model DocumentTag {
+  documentId String
+  tagId      String
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tag      Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, tagId])
+  @@map("document_tags")
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge graph (spec §18)
+// ---------------------------------------------------------------------------
+
+model KnowledgeEntity {
+  id          String @id @default(cuid())
+  workspaceId String
+
+  name           String
+  normalizedName String
+  type           String
+  description    String? @db.Text
+
+  mentionCount Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace     Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  mentions      EntityMention[]
+  relationsFrom KnowledgeRelation[] @relation("RelationSource")
+  relationsTo   KnowledgeRelation[] @relation("RelationTarget")
+
+  @@unique([workspaceId, normalizedName])
+  @@index([workspaceId])
+  @@map("knowledge_entities")
+}
+
+model EntityMention {
+  id         String @id @default(cuid())
+  entityId   String
+  documentId String
+
+  count Int @default(1)
+
+  entity   KnowledgeEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  document Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([entityId, documentId])
+  @@map("entity_mentions")
+}
+
+model KnowledgeRelation {
+  id       String @id @default(cuid())
+  sourceId String
+  targetId String
+
+  type       String
+  confidence Float  @default(0.5)
+
+  createdAt DateTime @default(now())
+
+  source KnowledgeEntity @relation("RelationSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  target KnowledgeEntity @relation("RelationTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId, type])
+  @@map("knowledge_relations")
+}
+
+// ---------------------------------------------------------------------------
+// Jobs (spec §11) — one table with a discriminator rather than three parallel
+// tables; the payload shape differs but the lifecycle is identical.
+// ---------------------------------------------------------------------------
+
+enum JobType {
+  SYNC
+  INGESTION
+  EMBEDDING
+  ENTITY_EXTRACTION
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model Job {
+  id           String  @id @default(cuid())
+  workspaceId  String
+  dataSourceId String?
+
+  type   JobType
+  status JobStatus @default(QUEUED)
+
+  // Progress is reported from real counters in the pipeline, never simulated.
+  totalUnits     Int?
+  completedUnits Int     @default(0)
+  currentStage   String?
+
+  payload Json?
+  error   String?
+
+  attempts   Int       @default(0)
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  dataSource DataSource? @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status])
+  @@index([status, createdAt])
+  @@map("jobs")
+}
