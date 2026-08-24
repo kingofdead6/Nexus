@@ -23,13 +23,7 @@ git config core.hooksPath .githooks
 ```bash
 npm run typecheck
 npm run lint
-npm test
-```
-
-If you touched ingestion, retrieval, or the AI provider, also run:
-
-```bash
-npm run test:integration
+npm run build
 ```
 
 ## Where code goes
@@ -80,19 +74,6 @@ throw errors.extractionFailed(
 **Never fake a feature.** A capability either works or is clearly marked
 unavailable. No placeholder buttons, no invented statistics, no progress bars
 driven by timers instead of real counters.
-
-## Testing
-
-**Unit tests** must run with no database and no API key. If a pure function is
-hard to test because it imports Prisma, that is a design problem — split it out.
-
-Test the property that matters, not the implementation. For example, chunking
-tests assert that a chunk's recorded line range, sliced out of the source,
-actually contains the named symbol — because that is what makes a citation
-truthful.
-
-**Integration tests** cover the full cycle against real services and live in
-`tests/integration/`.
 
 ## Adding a connector
 

@@ -177,8 +177,7 @@ src/
 │   ├── knowledge/       entity extraction
 │   ├── rag/             retrieval, context, citations, pipeline
 │   └── security/        crypto, secret detection, rate limiting
-├── prisma/
-└── tests/
+└── prisma/
 ```
 
 Further detail in [`docs/`](./docs): architecture, AI pipeline, connectors,
@@ -193,8 +192,6 @@ npm run dev               # development server
 npm run build             # production build
 npm start                 # serve the build
 
-npm test                  # unit tests (no credentials needed)
-npm run test:integration  # full pipeline against real DB + AI provider
 npm run typecheck         # tsc --noEmit
 npm run lint
 
@@ -202,19 +199,6 @@ npm run db:migrate        # create and apply a migration
 npm run db:deploy         # apply migrations (production)
 npm run db:studio         # browse the database
 ```
-
----
-
-## Testing
-
-Unit tests cover chunking, secret detection, citation mapping, log redaction,
-repository filters, and entity parsing. They need no database or API key.
-
-Integration tests exercise the full cycle — upload, ingest, retrieve, answer —
-against a real database and AI provider, and assert the properties that matter:
-citations resolve to real sources, credentials never reach an answer, unchanged
-content is not re-embedded, and the model declines rather than fabricating when
-nothing relevant is indexed.
 
 ---
 

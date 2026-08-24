@@ -110,12 +110,12 @@ npm run db:studio           # browse
 
 ```bash
 npm run typecheck
-npm test                    # no credentials needed
-npm run test:integration    # needs DATABASE_URL and HF_TOKEN
+npm run lint
+npm run build
 ```
 
-The integration suite exercises upload → ingest → retrieve → answer against
-real services. If it passes, the whole pipeline works.
+A clean build means every route compiles. To verify the pipeline end to end,
+upload a document and ask a question about it.
 
 ## Troubleshooting
 

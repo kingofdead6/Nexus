@@ -135,11 +135,10 @@ Deliberately simple, per spec §18: no ontology, no entity resolution beyond
 name normalisation. A graph nobody can interpret is worse than a small honest
 one.
 
-The parser (`lib/knowledge/extraction-parser.ts`) is pure and has no database
-imports, because it handles untrusted model output and must be testable without
-a live database. It tolerates fenced code blocks, prose preambles, malformed
-JSON, duplicate concepts, and relations pointing at concepts that were never
-extracted.
+The parser (`lib/knowledge/extraction-parser.ts`) is deliberately pure, with no
+database imports, because it handles untrusted model output. It tolerates
+fenced code blocks, prose preambles, malformed JSON, duplicate concepts, and
+relations pointing at concepts that were never extracted.
 
 ## Cost control
 
